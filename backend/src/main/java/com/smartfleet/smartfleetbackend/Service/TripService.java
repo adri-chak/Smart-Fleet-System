@@ -60,20 +60,13 @@ public class TripService {
         DriverVehicleAssignment assignment =
                 assignmentRepository.findByIdForUpdate(assignmentId)
                         .orElseThrow(() ->
-                                new RuntimeException(
+                                new ResponseStatusException(HttpStatus.NOT_FOUND,
                                         "Assignment not found"));
 
         // Assignment must be active
         if (!"ACTIVE".equalsIgnoreCase(assignment.getStatus())) {
-            throw new RuntimeException(
-                    "Assignment is not active");
-        }
-
-        // Assignment must belong to today
-        if (assignment.getAssignedDate() == null || !assignment.getAssignedDate().equals(LocalDate.now())) {
-
-            throw new RuntimeException(
-                    "Assignment is not valid for today");
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "This truck is no longer reserved for you. Scan its QR code again.");
         }
 
         // Keep a trip with missing start evidence recoverable and prevent duplicates.
@@ -91,6 +84,13 @@ public class TripService {
             }
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "ACTIVE_TRIP_EXISTS: An active trip already exists for this assignment. Recover it from the driver dashboard.");
+        }
+
+        // Assignment must belong to today
+        if (assignment.getAssignedDate() == null || !assignment.getAssignedDate().equals(LocalDate.now())) {
+
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "This scan is from an earlier day. Scan the truck QR code again.");
         }
 
         // Validate coordinates

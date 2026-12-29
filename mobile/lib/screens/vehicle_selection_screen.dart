@@ -23,11 +23,12 @@ class _VehicleSelectionScreenState extends State<VehicleSelectionScreen> {
   final FleetApiService _api = FleetApiService();
   late Future<List<Map<String, dynamic>>> _vehiclesFuture;
   bool _isProcessingQr = false;
+  Map<int, Map<String, dynamic>> _holders = const {};
 
   @override
   void initState() {
     super.initState();
-    _vehiclesFuture = _api.getVehicles();
+    _vehiclesFuture = _loadVehicles();
   }
 
   @override
@@ -36,8 +37,42 @@ class _VehicleSelectionScreenState extends State<VehicleSelectionScreen> {
     super.dispose();
   }
 
+  Future<List<Map<String, dynamic>>> _loadVehicles() async {
+    final results = await Future.wait([
+      _api.getVehicles(),
+      _api.getActiveAssignments(),
+    ]);
+    _holders = {
+      for (final held in results[1])
+        if (held['vehicleId'] is num) (held['vehicleId'] as num).toInt(): held,
+    };
+    return results[0];
+  }
+
+  Map<String, dynamic>? _holderOf(Map<String, dynamic> vehicle) {
+    final id = vehicle['vehicleId'];
+    return id is num ? _holders[id.toInt()] : null;
+  }
+
+  /// The driver went back without starting a trip, so free the truck.
+  Future<void> _releaseUnusedTruck(int assignmentId) async {
+    try {
+      await _api.releaseAssignment(assignmentId);
+    } catch (_) {
+      // Kept on purpose when a trip exists; otherwise the reservation expires.
+    }
+    if (mounted) _reload();
+  }
+
+  // A block body on purpose: setState must not be handed a Future.
+  void _reload() {
+    setState(() {
+      _vehiclesFuture = _loadVehicles();
+    });
+  }
+
   Future<void> _refreshVehicles() async {
-    setState(() => _vehiclesFuture = _api.getVehicles());
+    _reload();
     await _vehiclesFuture;
   }
 
@@ -85,7 +120,7 @@ class _VehicleSelectionScreenState extends State<VehicleSelectionScreen> {
         );
       }
       if (!mounted) return;
-      await Navigator.push(
+      final tripStarted = await Navigator.push<bool>(
         context,
         MaterialPageRoute(
           builder: (_) => StartTripEvidenceScreen(
@@ -95,10 +130,20 @@ class _VehicleSelectionScreenState extends State<VehicleSelectionScreen> {
           ),
         ),
       );
+      if (tripStarted != true) {
+        await _releaseUnusedTruck(assignmentId.toInt());
+      }
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Vehicle QR check failed: $error')),
+          SnackBar(
+            // Only our own messages are meant for drivers.
+            content: Text(
+              error is FleetApiException
+                  ? error.message
+                  : 'Something went wrong. Please try again.',
+            ),
+          ),
         );
       }
     } finally {
@@ -224,24 +269,7 @@ class _VehicleSelectionScreenState extends State<VehicleSelectionScreen> {
                                       ],
                                     ),
                                   ),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 9,
-                                      vertical: 6,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFFE5F5EF),
-                                      borderRadius: BorderRadius.circular(16),
-                                    ),
-                                    child: const Text(
-                                      'ACTIVE',
-                                      style: TextStyle(
-                                        color: Color(0xFF16714C),
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w800,
-                                      ),
-                                    ),
-                                  ),
+                                  _statusChip(vehicle),
                                 ],
                               ),
                               const SizedBox(height: 14),
@@ -257,6 +285,10 @@ class _VehicleSelectionScreenState extends State<VehicleSelectionScreen> {
                                   ),
                                 ],
                               ),
+                              if (_holderText(vehicle) case final text?) ...[
+                                const SizedBox(height: 8),
+                                Text(text),
+                              ],
                               const SizedBox(height: 14),
                               OutlinedButton.icon(
                                 onPressed: _isProcessingQr
@@ -285,5 +317,41 @@ class _VehicleSelectionScreenState extends State<VehicleSelectionScreen> {
         },
       ),
     );
+  }
+
+  Widget _statusChip(Map<String, dynamic> vehicle) {
+    final holder = _holderOf(vehicle);
+    final mine = holder?['driverId'] == widget.driverId;
+    final (label, background, foreground) = switch (holder) {
+      null => ('FREE', const Color(0xFFE5F5EF), const Color(0xFF16714C)),
+      _ when mine => (
+        'YOURS',
+        const Color(0xFFE3EEFB),
+        const Color(0xFF1D5B9E),
+      ),
+      _ => ('IN USE', const Color(0xFFFDF0DC), const Color(0xFF8A5300)),
+    };
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: foreground,
+          fontSize: 11,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+    );
+  }
+
+  String? _holderText(Map<String, dynamic> vehicle) {
+    final holder = _holderOf(vehicle);
+    if (holder == null || holder['driverId'] == widget.driverId) return null;
+    final name = holder['driverName'] ?? 'another driver';
+    return 'On trip #${holder['tripId']} with $name';
   }
 }

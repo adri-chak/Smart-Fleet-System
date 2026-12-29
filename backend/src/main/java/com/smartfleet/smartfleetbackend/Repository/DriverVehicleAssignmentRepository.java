@@ -18,6 +18,16 @@ public interface DriverVehicleAssignmentRepository
     @Query("select a from DriverVehicleAssignment a where a.assignmentId = :assignmentId")
     Optional<DriverVehicleAssignment> findByIdForUpdate(@Param("assignmentId") Long assignmentId);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select a from DriverVehicleAssignment a where a.driver.driverId = :driverId and upper(a.status) = 'ACTIVE'")
+    Optional<DriverVehicleAssignment> findActiveByDriverForUpdate(@Param("driverId") Long driverId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select a from DriverVehicleAssignment a where a.vehicle.vehicleId = :vehicleId and upper(a.status) = 'ACTIVE'")
+    Optional<DriverVehicleAssignment> findActiveByVehicleForUpdate(@Param("vehicleId") Long vehicleId);
+
+    List<DriverVehicleAssignment> findByStatusIgnoreCase(String status);
+
     List<DriverVehicleAssignment> findByDriver_DriverId(Long driverId);
 
     List<DriverVehicleAssignment> findByVehicle_VehicleId(Long vehicleId);

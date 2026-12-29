@@ -17,6 +17,7 @@ class _AssignmentHistoryScreenState extends State<AssignmentHistoryScreen> {
   static const Set<int> _hiddenLocalInspectionTripIds = {1};
 
   late Future<List<FleetTrip>> _history;
+  late Future<List<Map<String, dynamic>>> _active;
 
   @override
   void initState() {
@@ -26,7 +27,77 @@ class _AssignmentHistoryScreenState extends State<AssignmentHistoryScreen> {
 
   void _load() {
     _history = ApiService.getTripHistory();
+    _active = ApiService.getActiveAssignments();
+    // Errors are shown by the FutureBuilder in _trucksInUse.
+    _active.ignore();
   }
+
+  Future<void> _release(Map<String, dynamic> held) async {
+    final assignmentId = held['assignmentId'];
+    if (assignmentId is! num) return;
+    final tripId = held['tripId'];
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('Release ${held['registrationNumber']}?'),
+        content: Text(
+          'Trip #$tripId by ${held['driverName']} will be cancelled. This cannot be undone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Keep'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Release truck'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await ApiService.forceReleaseAssignment(assignmentId.toInt());
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not release the truck: $error')),
+      );
+    }
+    if (mounted) setState(_load);
+  }
+
+  Widget _trucksInUse() => FutureBuilder<List<Map<String, dynamic>>>(
+    future: _active,
+    builder: (context, snapshot) {
+      if (snapshot.hasError) return adminEmpty(snapshot.error.toString());
+      if (!snapshot.hasData) return adminEmpty('Loading…');
+      final active = snapshot.data!;
+      if (active.isEmpty) return adminEmpty('All trucks are free');
+      return Column(
+        children: [
+          for (final held in active)
+            adminCard(
+              child: ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text('${held['registrationNumber']}'),
+                subtitle: Text(
+                  [
+                    'Driver: ${held['driverName']}',
+                    'Since: ${_formatDate(held['assignedAt']?.toString())}',
+                    'Trip #${held['tripId']}: ${_statusLabel(held['tripStatus']?.toString() ?? '')}',
+                  ].join('\n'),
+                ),
+                trailing: TextButton(
+                  onPressed: () => _release(held),
+                  child: const Text('Release'),
+                ),
+              ),
+            ),
+        ],
+      );
+    },
+  );
 
   Future<void> _refresh() async {
     setState(_load);
@@ -86,6 +157,8 @@ class _AssignmentHistoryScreenState extends State<AssignmentHistoryScreen> {
             physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.only(bottom: 20),
             children: [
+              adminSection('Trucks in use now'),
+              _trucksInUse(),
               adminSection('Trips linked to assignments'),
               if (trips.isEmpty)
                 adminEmpty('No trip history available')
@@ -167,6 +240,8 @@ class _AssignmentHistoryScreenState extends State<AssignmentHistoryScreen> {
   String _statusLabel(String raw) => switch (raw.toUpperCase()) {
     'ONGOING' => 'Ongoing',
     'COMPLETED' => 'Completed',
+    'CANCELLED' => 'Cancelled',
+    'AWAITING_START_EVIDENCE' => 'Awaiting start evidence',
     'AWAITING_END_EVIDENCE' => 'Awaiting end evidence',
     _ => raw.isEmpty ? 'Unknown' : raw.replaceAll('_', ' '),
   };

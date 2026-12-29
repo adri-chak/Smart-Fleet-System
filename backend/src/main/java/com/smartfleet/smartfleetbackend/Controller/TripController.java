@@ -22,6 +22,7 @@ public class TripController {
     // ---------------------------------------------------------
 
     @PostMapping("/start")
+    @PreAuthorize("@driverAccess.canAccessAssignment(#p0)")
     public Trip startTrip(
             @RequestParam Long assignmentId,
             @RequestParam String origin,

@@ -97,6 +97,10 @@ public class SecurityConfig {
 
                         .requestMatchers(HttpMethod.POST, "/api/assignments/qr")
                         .hasRole("DRIVER")
+                        .requestMatchers(HttpMethod.GET, "/api/assignments/active")
+                        .hasAnyRole("ADMIN", "MANAGER", "DRIVER")
+                        .requestMatchers(HttpMethod.POST, "/api/assignments/*/release")
+                        .hasAnyRole("ADMIN", "MANAGER", "DRIVER")
                         .requestMatchers("/api/assignments/driver/**")
                         .hasAnyRole("ADMIN", "MANAGER", "DRIVER")
                         .requestMatchers("/api/assignments/**")

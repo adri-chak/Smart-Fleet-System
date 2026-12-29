@@ -1,6 +1,7 @@
 package com.smartfleet.smartfleetbackend.Controller;
 
 import com.smartfleet.smartfleetbackend.Service.DriverVehicleAssignmentService;
+import com.smartfleet.smartfleetbackend.dto.ActiveAssignmentResponse;
 import com.smartfleet.smartfleetbackend.entity.DriverVehicleAssignment;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -43,6 +44,28 @@ public class DriverVehicleAssignmentController {
                 vehicleId,
                 qrIdentifier
         );
+    }
+
+    /** Trucks currently held by a driver. */
+    @GetMapping("/active")
+    public List<ActiveAssignmentResponse> getActiveAssignments() {
+        return assignmentService.getActiveAssignments();
+    }
+
+    /** A driver gives back their own truck. */
+    @PostMapping("/{assignmentId}/release")
+    @PreAuthorize("@driverAccess.canAccessAssignment(#p0)")
+    public void releaseAssignment(
+            @PathVariable Long assignmentId,
+            @RequestParam(defaultValue = "false") boolean cancelPendingTrip) {
+
+        assignmentService.releaseAssignment(assignmentId, cancelPendingTrip);
+    }
+
+    /** Admin or manager frees a stuck truck and cancels its unfinished trip. */
+    @PostMapping("/{assignmentId}/force-release")
+    public void forceReleaseAssignment(@PathVariable Long assignmentId) {
+        assignmentService.forceReleaseAssignment(assignmentId);
     }
 
     @GetMapping("/driver/{driverId}")

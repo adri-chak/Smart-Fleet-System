@@ -61,7 +61,7 @@ class TripServiceStartTest {
     void retryWithSameRouteReturnsTheExistingPendingTripId() {
         Trip existing = trip("AWAITING_START_EVIDENCE");
         when(trips.findByAssignment_AssignmentIdAndStatusIn(14L,
-                List.of("ONGOING", "AWAITING_START_EVIDENCE"))).thenReturn(List.of(existing));
+                List.of("ONGOING", "AWAITING_START_EVIDENCE", "AWAITING_END_EVIDENCE"))).thenReturn(List.of(existing));
 
         Trip recovered = service.startTrip(14L, "Origin", 22.5, 88.3,
                 "Destination", 22.6, 88.4);
@@ -76,7 +76,7 @@ class TripServiceStartTest {
     void retryWithDifferentRouteDoesNotCreateAnotherTrip() {
         Trip existing = trip("AWAITING_START_EVIDENCE");
         when(trips.findByAssignment_AssignmentIdAndStatusIn(14L,
-                List.of("ONGOING", "AWAITING_START_EVIDENCE"))).thenReturn(List.of(existing));
+                List.of("ONGOING", "AWAITING_START_EVIDENCE", "AWAITING_END_EVIDENCE"))).thenReturn(List.of(existing));
 
         ResponseStatusException error = assertThrows(ResponseStatusException.class,
                 () -> service.startTrip(14L, "Origin", 22.5, 88.3,
@@ -89,10 +89,9 @@ class TripServiceStartTest {
     @Test
     void newTripReturnsTheDatabaseAssignedIdInPendingEvidenceState() {
         when(trips.findByAssignment_AssignmentIdAndStatusIn(14L,
-                List.of("ONGOING", "AWAITING_START_EVIDENCE"))).thenReturn(List.of());
+                List.of("ONGOING", "AWAITING_START_EVIDENCE", "AWAITING_END_EVIDENCE"))).thenReturn(List.of());
         when(routing.calculateRoute(22.5, 88.3, 22.6, 88.4))
                 .thenReturn(new RoutingService.RouteResult(12000, 600, "encoded-route"));
-        when(routeAnalysis.analyzeRoute("encoded-route")).thenReturn("{}");
         when(trips.save(any())).thenAnswer(invocation -> {
             Trip saved = invocation.getArgument(0);
             ReflectionTestUtils.setField(saved, "tripId", 91L);
@@ -105,6 +104,21 @@ class TripServiceStartTest {
         assertEquals(91L, created.getTripId());
         assertEquals("AWAITING_START_EVIDENCE", created.getStatus());
         verify(trips, times(1)).save(any());
+    }
+
+    @Test
+    void yesterdaysUnusedScanMustBeRepeatedButYesterdaysPendingTripCanContinue() {
+        assignment.setAssignedDate(LocalDate.now().minusDays(1));
+        when(trips.findByAssignment_AssignmentIdAndStatusIn(14L,
+                List.of("ONGOING", "AWAITING_START_EVIDENCE", "AWAITING_END_EVIDENCE")))
+                .thenReturn(List.of(), List.of(trip("AWAITING_START_EVIDENCE")));
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+                () -> service.startTrip(14L, "Origin", 22.5, 88.3, "Destination", 22.6, 88.4));
+        assertEquals(409, error.getStatusCode().value());
+
+        assertEquals(73L, service.startTrip(14L, "Origin", 22.5, 88.3,
+                "Destination", 22.6, 88.4).getTripId());
     }
 
     private Trip trip(String status) {

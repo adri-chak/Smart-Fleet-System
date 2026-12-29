@@ -209,6 +209,39 @@ class FleetApiService {
     return _decodeObject(response);
   }
 
+  /// Trucks currently held by a driver, with their unfinished trip if any.
+  Future<List<Map<String, dynamic>>> getActiveAssignments() async {
+    final response = await _client
+        .get(
+          Uri.parse('$baseUrl/api/assignments/active'),
+          headers: _authorizedHeaders,
+        )
+        .timeout(const Duration(seconds: 15));
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw await _responseError(response, 'Could not check which trucks are free');
+    }
+    final decoded = jsonDecode(response.body);
+    if (decoded is! List) {
+      throw const FleetApiException('The assignment response was not a list.');
+    }
+    return decoded.whereType<Map<String, dynamic>>().toList();
+  }
+
+  /// Gives the truck back. The backend refuses if a trip is already running.
+  Future<void> releaseAssignment(
+    int assignmentId, {
+    bool cancelPendingTrip = false,
+  }) async {
+    final uri = Uri.parse('$baseUrl/api/assignments/$assignmentId/release')
+        .replace(queryParameters: {'cancelPendingTrip': '$cancelPendingTrip'});
+    final response = await _client
+        .post(uri, headers: _authorizedHeaders)
+        .timeout(const Duration(seconds: 15));
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw await _responseError(response, 'The truck could not be released');
+    }
+  }
+
   Future<Map<String, dynamic>> startTrip({
     required int assignmentId,
     required String origin,
@@ -592,6 +625,16 @@ class ApiService {
   static List<dynamic> _asList(dynamic value, String operation) {
     if (value is List<dynamic>) return value;
     throw ApiException('The backend returned unexpected data for $operation.');
+  }
+
+  static Future<List<Map<String, dynamic>>> getActiveAssignments() async =>
+      _asList(
+        await _request('GET', '/api/assignments/active'),
+        'trucks in use',
+      ).whereType<Map<String, dynamic>>().toList();
+
+  static Future<void> forceReleaseAssignment(int assignmentId) async {
+    await _request('POST', '/api/assignments/$assignmentId/force-release');
   }
 
   static Future<AdminDashboardMetrics> getDashboard() async =>

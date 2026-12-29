@@ -22,11 +22,15 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.mock.web.MockMultipartFile;
 
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
+
 import java.util.List;
 import java.util.Optional;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
@@ -47,7 +51,8 @@ class DriverAuthorizationControllerTest {
     @MockitoBean private JwtDecoder jwtDecoder;
 
     @Test
-    void authenticatedDriverCanStartTripWithoutAssignmentOwnershipGate() throws Exception {
+    void driverCanStartTripOnOwnAssignment() throws Exception {
+        when(assignmentRepository.findById(7L)).thenReturn(Optional.of(assignmentOwnedBy(1L)));
         when(tripService.startTrip(eq(7L), any(), any(), any(), any(), any(), any()))
                 .thenReturn(new Trip());
 
@@ -123,11 +128,9 @@ class DriverAuthorizationControllerTest {
     }
 
     @Test
-    void driverCannotActOnAnotherDriversTripButStartStillRequiresDriverAuthentication() throws Exception {
+    void driverCannotEndOrStartATripForAnotherDriver() throws Exception {
         when(tripRepository.findById(42L)).thenReturn(Optional.of(tripOwnedBy(2L)));
         when(assignmentRepository.findById(7L)).thenReturn(Optional.of(assignmentOwnedBy(2L)));
-        when(tripService.startTrip(eq(7L), any(), any(), any(), any(), any(), any()))
-                .thenReturn(new Trip());
 
         mvc.perform(post("/api/trips/42/end")
                         .with(driverJwt(1L))
@@ -144,9 +147,28 @@ class DriverAuthorizationControllerTest {
                         .param("destination", "Destination")
                         .param("destinationLatitude", "22.6")
                         .param("destinationLongitude", "88.4"))
-                .andExpect(status().isOk());
+                .andExpect(status().isForbidden());
 
-        verify(tripService).startTrip(eq(7L), any(), any(), any(), any(), any(), any());
+        verify(tripService, never()).startTrip(eq(7L), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void appReceivesTheRealReasonWhenARequestIsRefused() throws Exception {
+        when(assignmentRepository.findById(7L)).thenReturn(Optional.of(assignmentOwnedBy(1L)));
+        when(tripService.startTrip(eq(7L), any(), any(), any(), any(), any(), any()))
+                .thenThrow(new ResponseStatusException(HttpStatus.CONFLICT, "Scan again."));
+
+        mvc.perform(post("/api/trips/start")
+                        .with(driverJwt(1L))
+                        .param("assignmentId", "7")
+                        .param("origin", "Origin")
+                        .param("originLatitude", "22.5")
+                        .param("originLongitude", "88.3")
+                        .param("destination", "Destination")
+                        .param("destinationLatitude", "22.6")
+                        .param("destinationLongitude", "88.4"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value("Scan again."));
     }
 
     private static org.springframework.test.web.servlet.request.RequestPostProcessor driverJwt(long driverId) {

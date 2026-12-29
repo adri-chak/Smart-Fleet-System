@@ -8,6 +8,8 @@ import '../models/geocoding_result.dart';
 import '../services/api_service.dart';
 import '../widgets/location_search_field.dart';
 import 'camera_screen.dart';
+import 'driver_screen.dart';
+import 'login_screen.dart';
 import 'trip_tracking_screen.dart';
 
 class StartTripEvidenceScreen extends StatefulWidget {
@@ -161,6 +163,7 @@ class _StartTripEvidenceScreenState extends State<StartTripEvidenceScreen> {
           builder: (_) =>
               TripTrackingScreen(trip: trackingTrip, camera: widget.camera),
         ),
+        result: true,
       );
     } catch (error) {
       if (mounted) {
@@ -169,6 +172,57 @@ class _StartTripEvidenceScreenState extends State<StartTripEvidenceScreen> {
             : 'Trip #$_createdTripId is still pending; it has not started. Retake the photo or retry after resolving the issue.';
         _showMessage('$pending\n$error');
       }
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
+    }
+  }
+
+  Future<void> _cancelTrip() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Cancel this trip?'),
+        content: Text(
+          'Trip #$_createdTripId will be cancelled and ${widget.vehicleNumber} will be free for other drivers.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Keep trip'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Cancel trip'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _isSubmitting = true);
+    try {
+      await _api.releaseAssignment(
+        widget.assignmentId,
+        cancelPendingTrip: true,
+      );
+      final session = await _api.restoreSession();
+      if (!mounted) return;
+      final driverId = session?['driverId'];
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute<void>(
+          builder: (_) => driverId is num
+              ? DriverHomeScreen(
+                  camera: widget.camera,
+                  driverId: driverId.toInt(),
+                  driverCode: session?['driverCode']?.toString() ?? '',
+                  driverName: session?['fullName']?.toString() ?? '',
+                  username: session?['username']?.toString() ?? '',
+                )
+              : LoginScreen(camera: widget.camera),
+        ),
+        (_) => false,
+      );
+    } catch (error) {
+      if (mounted) _showMessage('Could not cancel the trip: $error');
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
     }
@@ -368,6 +422,14 @@ class _StartTripEvidenceScreenState extends State<StartTripEvidenceScreen> {
                 ),
               ),
             ),
+            if (hasCreatedTrip) ...[
+              const SizedBox(height: 10),
+              TextButton.icon(
+                onPressed: _isSubmitting ? null : _cancelTrip,
+                icon: const Icon(Icons.close),
+                label: const Text('Cancel trip and release truck'),
+              ),
+            ],
           ],
         ),
       ),
